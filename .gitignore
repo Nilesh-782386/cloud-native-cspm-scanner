@@ -11,3 +11,4 @@ cspm-dashboard/dist/
 .vscode/
 *.iml
 .DS_Store
+data/
