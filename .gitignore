@@ -1,0 +1,13 @@
+# Backend build and local database
+cspm-scanner/target/
+cspm-scanner/data/
+
+# Frontend dependencies and build output
+cspm-dashboard/node_modules/
+cspm-dashboard/dist/
+
+# IDE and OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store

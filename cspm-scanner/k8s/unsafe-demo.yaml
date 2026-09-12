@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: unsafe-demo-admin
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: unsafe-demo-cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: unsafe-demo-admin
+    namespace: default
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unsafe-demo
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unsafe-demo
+  template:
+    metadata:
+      labels:
+        app: unsafe-demo
+    spec:
+      serviceAccountName: unsafe-demo-admin
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: unsafe-demo
+          image: nginx:alpine
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: true
+            runAsUser: 0
