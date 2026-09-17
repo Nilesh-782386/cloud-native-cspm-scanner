@@ -13,6 +13,7 @@ import com.nilesh.cspm_scanner.service.HostNetworkScanService;
 import com.nilesh.cspm_scanner.service.MissingResourceLimitsScanService;
 import com.nilesh.cspm_scanner.service.PrivilegedContainerScanService;
 import com.nilesh.cspm_scanner.service.RunAsRootScanService;
+import com.nilesh.cspm_scanner.service.WorkloadSecuritySnapshotService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeanUtils;
@@ -41,6 +42,7 @@ class FindingLifecycleServiceTest {
     private SecurityFindingRepository repository;
     private FindingEventRepository findingEventRepository;
     private ScanRunRepository scanRunRepository;
+    private WorkloadSecuritySnapshotService workloadSecuritySnapshotService;
 
     private FindingLifecycleService service;
 
@@ -55,6 +57,7 @@ class FindingLifecycleServiceTest {
         repository = mock(SecurityFindingRepository.class);
         findingEventRepository = mock(FindingEventRepository.class);
         scanRunRepository = mock(ScanRunRepository.class);
+        workloadSecuritySnapshotService = mock(WorkloadSecuritySnapshotService.class);
 
         service = new FindingLifecycleService(
                 privilegedContainerScanService,
@@ -65,7 +68,8 @@ class FindingLifecycleServiceTest {
                 clusterAdminServiceAccountScanService,
                 repository,
                 findingEventRepository,
-                scanRunRepository
+                scanRunRepository,
+                workloadSecuritySnapshotService
         );
     }
 

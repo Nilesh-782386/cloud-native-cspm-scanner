@@ -33,6 +33,7 @@ public class FindingLifecycleService {
     private final SecurityFindingRepository repository;
     private final FindingEventRepository findingEventRepository;
     private final ScanRunRepository scanRunRepository;
+    private final WorkloadSecuritySnapshotService workloadSecuritySnapshotService;
 
     public FindingLifecycleService(
             PrivilegedContainerScanService privilegedContainerScanService,
@@ -43,7 +44,8 @@ public class FindingLifecycleService {
             ClusterAdminServiceAccountScanService clusterAdminServiceAccountScanService,
             SecurityFindingRepository repository,
             FindingEventRepository findingEventRepository,
-            ScanRunRepository scanRunRepository) {
+            ScanRunRepository scanRunRepository,
+            WorkloadSecuritySnapshotService workloadSecuritySnapshotService) {
         this.privilegedContainerScanService = privilegedContainerScanService;
         this.allowPrivilegeEscalationScanService = allowPrivilegeEscalationScanService;
         this.runAsRootScanService = runAsRootScanService;
@@ -53,6 +55,7 @@ public class FindingLifecycleService {
         this.repository = repository;
         this.findingEventRepository = findingEventRepository;
         this.scanRunRepository = scanRunRepository;
+        this.workloadSecuritySnapshotService = workloadSecuritySnapshotService;
     }
 
     public List<SecurityFindingEntity> runPrivilegedContainerScan() {
@@ -140,6 +143,7 @@ public class FindingLifecycleService {
         scanRun.setCompletedAt(Instant.now());
         scanRun.setStatus("COMPLETED");
         scanRunRepository.save(scanRun);
+        workloadSecuritySnapshotService.saveSnapshots(currentFindings, scanRun.getCompletedAt());
 
         return repository.findByOrderByLastObservedAtDesc();
     }

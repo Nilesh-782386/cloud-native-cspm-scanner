@@ -79,6 +79,59 @@ const mapAuditEvents = (payload = []) =>
     message: event.message ?? 'No message provided.',
   }))
 
+const mapRegressions = (payload = []) =>
+  (Array.isArray(payload) ? payload : []).map((event) => ({
+    id: event.id ?? `${event.workloadKey ?? 'workload'}-${event.detectedAt ?? 'time'}`,
+    workloadKey: event.workloadKey ?? 'Unknown workload',
+    namespace: event.namespace ?? 'default',
+    previousRiskScore: numberFrom(event.previousRiskScore),
+    currentRiskScore: numberFrom(event.currentRiskScore),
+    riskScoreDelta: numberFrom(event.riskScoreDelta),
+    newFindingsCount: numberFrom(event.newFindingsCount),
+    detectedAt: event.detectedAt ?? null,
+    message: event.message ?? 'Security regression detected.',
+  }))
+
+const mapWorkloadPriorities = (payload = []) =>
+  (Array.isArray(payload) ? payload : []).map((priority) => ({
+    id: `${priority.namespace ?? 'namespace'}-${priority.workloadKey ?? 'workload'}`,
+    namespace: priority.namespace ?? 'default',
+    workloadKey: priority.workloadKey ?? 'Unknown workload',
+    priorityLevel: (priority.priorityLevel ?? 'LOW').toUpperCase(),
+    priorityScore: numberFrom(priority.priorityScore),
+    openFindingCount: numberFrom(priority.openFindingCount),
+    correlationBonus: numberFrom(priority.correlationBonus),
+    ruleIdsSummary: priority.ruleIdsSummary ?? '',
+    topRecommendation: priority.topRecommendation ?? 'No recommendation provided.',
+  }))
+
+const mapRemediationPlan = (payload = {}) => ({
+  currentClusterScore: numberFrom(payload.currentClusterScore),
+  projectedClusterScoreAfterAllRemediations: numberFrom(payload.projectedClusterScoreAfterAllRemediations),
+  steps: (Array.isArray(payload.steps) ? payload.steps : []).map((step) => ({
+    order: numberFrom(step.order),
+    namespace: step.namespace ?? 'default',
+    workloadKey: step.workloadKey ?? 'Unknown workload',
+    priorityLevel: (step.priorityLevel ?? 'LOW').toUpperCase(),
+    openFindingCount: numberFrom(step.openFindingCount),
+    estimatedScoreImprovement: numberFrom(step.estimatedScoreImprovement),
+    projectedClusterScoreAfterRemediation: numberFrom(step.projectedClusterScoreAfterRemediation),
+    ruleIdsSummary: step.ruleIdsSummary ?? '',
+    topRecommendation: step.topRecommendation ?? 'No recommendation provided.',
+    note: step.note ?? 'Estimate only',
+  })),
+})
+
+const mapWorkloadTimeline = (payload = {}) => ({
+  namespace: payload.namespace ?? '',
+  workloadKey: payload.workloadKey ?? '',
+  points: (Array.isArray(payload.points) ? payload.points : []).map((point) => ({
+    observedAt: point.observedAt ?? null,
+    riskScore: numberFrom(point.riskScore),
+    openFindingCount: numberFrom(point.openFindingCount),
+  })),
+})
+
 const formatDate = (value) => {
   if (!value) return '—'
 
@@ -100,17 +153,55 @@ function App() {
   const [findings, setFindings] = useState([])
   const [history, setHistory] = useState([])
   const [auditEvents, setAuditEvents] = useState([])
+  const [regressions, setRegressions] = useState([])
+  const [workloadPriorities, setWorkloadPriorities] = useState([])
+  const [selectedWorkloadId, setSelectedWorkloadId] = useState('')
+  const [workloadTimeline, setWorkloadTimeline] = useState({ namespace: '', workloadKey: '', points: [] })
+  const [timelineLoading, setTimelineLoading] = useState(false)
+  const [remediationPlan, setRemediationPlan] = useState({
+    currentClusterScore: 100,
+    projectedClusterScoreAfterAllRemediations: 100,
+    steps: [],
+  })
   const [clusterStatus, setClusterStatus] = useState('UNKNOWN')
   const [clusterMessage, setClusterMessage] = useState('')
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [scanLoading, setScanLoading] = useState(false)
+  const [previewManifest, setPreviewManifest] = useState('')
+  const [previewResult, setPreviewResult] = useState(null)
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState('')
   const [error, setError] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [severityFilter, setSeverityFilter] = useState('ALL')
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [lastUpdated, setLastUpdated] = useState('')
   const [selectedFinding, setSelectedFinding] = useState(null)
+
+  const fetchWorkloadTimeline = async (priority) => {
+    if (!priority) {
+      setWorkloadTimeline({ namespace: '', workloadKey: '', points: [] })
+      return
+    }
+
+    setTimelineLoading(true)
+    try {
+      const params = new URLSearchParams({
+        namespace: priority.namespace,
+        workloadKey: priority.workloadKey,
+        limit: '12',
+      })
+      const response = await fetch(`/api/workload-snapshots/timeline?${params.toString()}`)
+      if (!response.ok) throw new Error('Unable to load workload timeline.')
+      setWorkloadTimeline(mapWorkloadTimeline(await response.json()))
+    } catch (err) {
+      setError(err.message || 'Could not load workload timeline.')
+      setWorkloadTimeline({ namespace: priority.namespace, workloadKey: priority.workloadKey, points: [] })
+    } finally {
+      setTimelineLoading(false)
+    }
+  }
 
   const loadDashboardData = async (isRefresh = false) => {
     if (isRefresh) {
@@ -121,15 +212,18 @@ function App() {
     setError('')
 
     try {
-      const [summaryRes, findingsRes, historyRes, auditRes, clusterRes] = await Promise.all([
+      const [summaryRes, findingsRes, historyRes, auditRes, clusterRes, regressionsRes, prioritiesRes, remediationPlanRes] = await Promise.all([
         fetch('/api/dashboard/summary'),
         fetch('/api/findings/'),
         fetch('/api/scans/history'),
         fetch('/api/audit/events'),
         fetch('/api/cluster/status'),
+        fetch('/api/security-regressions'),
+        fetch('/api/workload-risk-priorities'),
+        fetch('/api/remediation-plan'),
       ])
 
-      if (!summaryRes.ok || !findingsRes.ok || !historyRes.ok || !auditRes.ok || !clusterRes.ok) {
+      if (!summaryRes.ok || !findingsRes.ok || !historyRes.ok || !auditRes.ok || !clusterRes.ok || !regressionsRes.ok || !prioritiesRes.ok || !remediationPlanRes.ok) {
         throw new Error('Unable to load CSPM data.')
       }
 
@@ -138,6 +232,9 @@ function App() {
       const historyPayload = await historyRes.json()
       const auditPayload = await auditRes.json()
       const clusterPayload = await clusterRes.json()
+      const regressionsPayload = await regressionsRes.json()
+      const prioritiesPayload = await prioritiesRes.json()
+      const remediationPlanPayload = await remediationPlanRes.json()
 
       setSummary(mapSummary(summaryPayload))
       setFindings(mapFindings(findingsPayload))
@@ -145,6 +242,16 @@ function App() {
       setAuditEvents(mapAuditEvents(auditPayload))
       setClusterStatus(clusterPayload?.status ?? 'UNKNOWN')
       setClusterMessage(clusterPayload?.message ?? '')
+      setRegressions(mapRegressions(regressionsPayload))
+      const mappedPriorities = mapWorkloadPriorities(prioritiesPayload)
+      setWorkloadPriorities(mappedPriorities)
+      setRemediationPlan(mapRemediationPlan(remediationPlanPayload))
+
+      const selectedPriority = mappedPriorities.find((priority) => priority.id === selectedWorkloadId)
+        ?? mappedPriorities.find((priority) => priority.workloadKey === 'unsafe-demo')
+        ?? mappedPriorities[0]
+      setSelectedWorkloadId(selectedPriority?.id ?? '')
+      await fetchWorkloadTimeline(selectedPriority)
       setLastUpdated(new Date().toLocaleString())
     } catch (err) {
       setError(err.message || 'Could not reach the CSPM API.')
@@ -166,6 +273,13 @@ function App() {
 
     return () => clearInterval(refreshInterval)
   }, [])
+
+  useEffect(() => {
+    if (!selectedWorkloadId || loading) return undefined
+    const selectedPriority = workloadPriorities.find((priority) => priority.id === selectedWorkloadId)
+    fetchWorkloadTimeline(selectedPriority)
+    return undefined
+  }, [selectedWorkloadId])
 
   useEffect(() => {
     if (!selectedFinding) return undefined
@@ -200,6 +314,42 @@ function App() {
     } finally {
       setScanLoading(false)
     }
+  }
+
+  const previewSecurity = async () => {
+    if (!previewManifest.trim()) {
+      setPreviewError('Paste Kubernetes YAML to preview its security posture.')
+      setPreviewResult(null)
+      return
+    }
+
+    setPreviewLoading(true)
+    setPreviewError('')
+
+    try {
+      const response = await fetch('/api/pre-deployment/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manifest: previewManifest }),
+      })
+
+      const payload = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(payload.message || 'Unable to preview this Kubernetes YAML.')
+      }
+      setPreviewResult(payload)
+    } catch (err) {
+      setPreviewResult(null)
+      setPreviewError(err.message || 'Unable to preview this Kubernetes YAML.')
+    } finally {
+      setPreviewLoading(false)
+    }
+  }
+
+  const clearPreview = () => {
+    setPreviewManifest('')
+    setPreviewResult(null)
+    setPreviewError('')
   }
 
   const score = numberFrom(summary.securityScore)
@@ -262,6 +412,22 @@ function App() {
         .filter((event) => event.fingerprint && selectedFinding.fingerprint && event.fingerprint === selectedFinding.fingerprint)
         .sort((a, b) => new Date(b.occurredAt ?? 0) - new Date(a.occurredAt ?? 0))
     : []
+
+  const selectedTimelinePoints = workloadTimeline.points
+  const timelineWidth = 520
+  const timelineHeight = 190
+  const timelinePadding = { top: 18, right: 16, bottom: 34, left: 30 }
+  const timelineChartWidth = timelineWidth - timelinePadding.left - timelinePadding.right
+  const timelineChartHeight = timelineHeight - timelinePadding.top - timelinePadding.bottom
+  const timelinePoints = selectedTimelinePoints.map((point, index) => {
+    const x = selectedTimelinePoints.length === 1
+      ? timelinePadding.left + timelineChartWidth / 2
+      : timelinePadding.left + (index / (selectedTimelinePoints.length - 1)) * timelineChartWidth
+    const y = timelinePadding.top + ((100 - Math.max(0, Math.min(100, point.riskScore))) / 100) * timelineChartHeight
+    return { ...point, x, y }
+  })
+  const timelineLine = timelinePoints.map((point) => `${point.x},${point.y}`).join(' ')
+  const selectedPriority = workloadPriorities.find((priority) => priority.id === selectedWorkloadId)
 
   return (
     <div className="dashboard-shell">
@@ -501,6 +667,261 @@ function App() {
         </section>
 
         <aside className="side-panel-stack">
+          <section className="panel regressions-panel">
+            <div className="panel-header">
+              <h3>Deployment Security Regressions</h3>
+            </div>
+
+            {loading ? (
+              <div className="empty-state">Loading regressions…</div>
+            ) : regressions.length === 0 ? (
+              <div className="empty-state">No security regressions detected yet.</div>
+            ) : (
+              <div className="regression-list">
+                {regressions.slice(0, 5).map((event) => (
+                  <article className="regression-item" key={event.id}>
+                    <div className="regression-topline">
+                      <div>
+                        <strong>{event.workloadKey}</strong>
+                        <span>{event.namespace}</span>
+                      </div>
+                      <span className="regression-delta">{event.riskScoreDelta}</span>
+                    </div>
+                    <div className="regression-score">
+                      <strong>{event.previousRiskScore} → {event.currentRiskScore}</strong>
+                      <span>{formatDate(event.detectedAt)}</span>
+                    </div>
+                    <div className="regression-metrics">
+                      <span>New findings: {event.newFindingsCount}</span>
+                    </div>
+                    <p>{event.message}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="panel priorities-panel">
+            <div className="panel-header">
+              <h3>Fix First: Workload Priorities</h3>
+            </div>
+
+            {loading ? (
+              <div className="empty-state">Loading priorities…</div>
+            ) : workloadPriorities.length === 0 ? (
+              <div className="empty-state">No open workload risks to prioritize.</div>
+            ) : (
+              <div className="priority-list">
+                {workloadPriorities.slice(0, 5).map((priority) => (
+                  <article className="priority-item" key={priority.id}>
+                    <div className="priority-topline">
+                      <div>
+                        <span className={`priority-badge ${priority.priorityLevel}`}>{priority.priorityLevel}</span>
+                        <strong>{priority.workloadKey}</strong>
+                        <small>{priority.namespace}</small>
+                      </div>
+                      <strong className="priority-score">{priority.priorityScore}</strong>
+                    </div>
+                    <div className="priority-metrics">
+                      <span>Open: {priority.openFindingCount}</span>
+                      <span>Correlation: +{priority.correlationBonus}</span>
+                    </div>
+                    <div className="priority-rules">Rules: {priority.ruleIdsSummary || '—'}</div>
+                    <p>{priority.topRecommendation}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="panel remediation-panel">
+            <div className="panel-header">
+              <h3>Fix Order &amp; Expected Score Impact</h3>
+            </div>
+
+            {loading ? (
+              <div className="empty-state">Loading remediation plan…</div>
+            ) : remediationPlan.steps.length === 0 ? (
+              <div className="empty-state">No remediation plan is needed. No open findings remain.</div>
+            ) : (
+              <>
+                <div className="remediation-score-summary">
+                  <div>
+                    <span>Current score</span>
+                    <strong>{remediationPlan.currentClusterScore}</strong>
+                  </div>
+                  <div>
+                    <span>After all remediations</span>
+                    <strong>{remediationPlan.projectedClusterScoreAfterAllRemediations}</strong>
+                  </div>
+                </div>
+                <div className="remediation-list">
+                  {remediationPlan.steps.map((step) => (
+                    <article className="remediation-item" key={`${step.order}-${step.namespace}-${step.workloadKey}`}>
+                      <div className="remediation-topline">
+                        <span className="remediation-order">Step {step.order}</span>
+                        <span className={`priority-badge ${step.priorityLevel}`}>{step.priorityLevel}</span>
+                      </div>
+                      <div className="remediation-workload">
+                        <strong>{step.workloadKey}</strong>
+                        <span>{step.namespace}</span>
+                      </div>
+                      <div className="remediation-metrics">
+                        <span>Open: {step.openFindingCount}</span>
+                        <span className="remediation-improvement">+{step.estimatedScoreImprovement}</span>
+                        <span>Projected: {step.projectedClusterScoreAfterRemediation}</span>
+                      </div>
+                      <div className="priority-rules">Rules: {step.ruleIdsSummary || '—'}</div>
+                      <p>{step.topRecommendation}</p>
+                      <small className="remediation-note">{step.note}</small>
+                    </article>
+                  ))}
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className="panel timeline-panel">
+            <div className="panel-header timeline-header">
+              <h3>Workload Security Timeline</h3>
+              <label className="timeline-selector">
+                <span className="sr-only">Select workload</span>
+                <select
+                  value={selectedWorkloadId}
+                  onChange={(event) => setSelectedWorkloadId(event.target.value)}
+                  disabled={workloadPriorities.length === 0}
+                >
+                  {workloadPriorities.length === 0 ? (
+                    <option value="">No workloads</option>
+                  ) : workloadPriorities.map((priority) => (
+                    <option value={priority.id} key={priority.id}>
+                      {priority.workloadKey} · {priority.namespace}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {timelineLoading ? (
+              <div className="empty-state">Loading timeline…</div>
+            ) : selectedTimelinePoints.length === 0 ? (
+              <div className="empty-state">No security snapshots are available for this workload yet.</div>
+            ) : (
+              <>
+                <div className="timeline-summary">
+                  <span>{selectedPriority?.workloadKey ?? workloadTimeline.workloadKey}</span>
+                  <strong>{selectedTimelinePoints[selectedTimelinePoints.length - 1].riskScore}</strong>
+                  <small>Latest score · {selectedTimelinePoints[selectedTimelinePoints.length - 1].openFindingCount} open findings</small>
+                </div>
+                <div className="timeline-chart-wrap">
+                  <svg className="timeline-chart" viewBox={`0 0 ${timelineWidth} ${timelineHeight}`} role="img" aria-label="Workload risk score timeline">
+                    {[0, 50, 100].map((value) => {
+                      const y = timelinePadding.top + ((100 - value) / 100) * timelineChartHeight
+                      return (
+                        <g key={value}>
+                          <line x1={timelinePadding.left} x2={timelineWidth - timelinePadding.right} y1={y} y2={y} className="timeline-gridline" />
+                          <text x="0" y={y + 4} className="timeline-axis-label">{value}</text>
+                        </g>
+                      )
+                    })}
+                    {timelinePoints.length > 1 && <polyline points={timelineLine} className="timeline-line" />}
+                    {timelinePoints.map((point) => (
+                      <circle
+                        key={`${point.observedAt}-${point.x}`}
+                        cx={point.x}
+                        cy={point.y}
+                        r="4"
+                        className={`timeline-point ${point.riskScore < 70 ? 'timeline-point-risk' : 'timeline-point-healthy'}`}
+                      />
+                    ))}
+                  </svg>
+                  <div className="timeline-labels">
+                    {selectedTimelinePoints.map((point) => (
+                      <span key={`${point.observedAt}-label`}>
+                        <b>{point.riskScore}</b>
+                        {formatDate(point.observedAt)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </section>
+
+          <section className="panel preview-panel">
+            <div className="panel-header preview-header">
+              <div>
+                <h3>Pre-Deployment YAML Preview</h3>
+                <p>Analyze Kubernetes YAML before deployment. This does not modify the cluster.</p>
+              </div>
+              <span className="preview-only-label">Preview only</span>
+            </div>
+
+            <label className="preview-editor-label" htmlFor="preview-manifest">
+              Kubernetes YAML
+            </label>
+            <textarea
+              id="preview-manifest"
+              className="preview-editor"
+              value={previewManifest}
+              onChange={(event) => {
+                setPreviewManifest(event.target.value)
+                if (previewError) setPreviewError('')
+              }}
+              placeholder={'apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: example'}
+              spellCheck="false"
+            />
+
+            <div className="preview-actions">
+              <button type="button" className="preview-button" onClick={previewSecurity} disabled={previewLoading}>
+                {previewLoading ? 'Analyzing...' : 'Preview Security'}
+              </button>
+              <button type="button" className="preview-clear-button" onClick={clearPreview} disabled={previewLoading && !previewManifest}>
+                Clear
+              </button>
+            </div>
+
+            {previewError && <p className="preview-error" role="alert">{previewError}</p>}
+
+            {previewResult && (
+              <div className="preview-result" aria-live="polite">
+                <div className="preview-result-banner">
+                  <span>Preview only — no Kubernetes resources were created or changed.</span>
+                  <strong>{previewResult.plannedSecurityScore ?? 0}<small>/100</small></strong>
+                </div>
+                <div className="preview-metrics">
+                  <div><span>Total findings</span><strong>{previewResult.totalFindings ?? 0}</strong></div>
+                  {severityOrder.map((severity) => {
+                    const key = `${severity.toLowerCase()}Count`
+                    return (
+                      <div key={severity}>
+                        <span className={`preview-severity ${severity}`}>{severity}</span>
+                        <strong>{previewResult[key] ?? 0}</strong>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="preview-findings">
+                  {(Array.isArray(previewResult.findings) ? previewResult.findings : []).length === 0 ? (
+                    <div className="preview-empty">No security findings detected.</div>
+                  ) : (
+                    previewResult.findings.map((finding, index) => (
+                      <article className="preview-finding" key={`${finding.ruleId}-${finding.resourceName}-${index}`}>
+                        <div className="preview-finding-topline">
+                          <strong>{finding.ruleId}</strong>
+                          <span className={getSeverityClass(finding.severity)}>{finding.severity}</span>
+                        </div>
+                        <div className="preview-resource">{finding.resourceName}</div>
+                        <p><b>Evidence:</b> {finding.evidence}</p>
+                        <p><b>Recommendation:</b> {finding.recommendation}</p>
+                      </article>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
           <section className="panel history-panel">
             <div className="panel-header">
               <h3>Recent Scan History</h3>
