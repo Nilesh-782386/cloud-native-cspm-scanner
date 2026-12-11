@@ -37,6 +37,46 @@ class WorkloadRiskPriorityServiceTest {
     }
 
     @Test
+    void getPriorities_unsafeDemoPriorityScoreIncludesCorrelationBonus() {
+        when(repository.findByStatus("OPEN")).thenReturn(List.of(
+                finding("default", "unsafe-demo", "K8S-PSC-002", "HIGH", "Disable privilege escalation."),
+                finding("default", "unsafe-demo", "K8S-PSC-003", "HIGH", "Run as non-root."),
+                finding("default", "unsafe-demo", "K8S-PSC-004", "HIGH", "Disable host networking."),
+                finding("default", "unsafe-demo", "K8S-RES-001", "MEDIUM", "Set resource limits.")
+        ));
+
+        WorkloadRiskPriority priority = service.getPriorities().get(0);
+
+        assertEquals(4, priority.openFindingCount());
+        assertEquals(3, priority.highCount());
+        assertEquals(1, priority.mediumCount());
+        assertEquals(15, priority.correlationBonus());
+        assertEquals(68, priority.priorityScore());
+    }
+
+    @Test
+    void getPriorities_emptyOpenFindings_returnsNoWorkloadPriorities() {
+        when(repository.findByStatus("OPEN")).thenReturn(List.of());
+
+        assertEquals(List.of(), service.getPriorities());
+    }
+
+    @Test
+    void getPriorities_repeatedRuleIdsDoNotIncreaseCorrelationBonus() {
+        when(repository.findByStatus("OPEN")).thenReturn(List.of(
+                finding("default", "workload-1", "SAME-RULE", "HIGH", "First finding."),
+                finding("default", "workload-1", "SAME-RULE", "HIGH", "Second finding.")
+        ));
+
+        WorkloadRiskPriority priority = service.getPriorities().get(0);
+
+        assertEquals(2, priority.openFindingCount());
+        assertEquals(30, priority.priorityScore());
+        assertEquals(0, priority.correlationBonus());
+        assertEquals("SAME-RULE", priority.ruleIdsSummary());
+    }
+
+    @Test
     void getPriorities_ranksCriticalWorkloadFirst() {
         when(repository.findByStatus("OPEN")).thenReturn(List.of(
                 finding("default", "high-workload", "HIGH-RULE", "HIGH", "High recommendation."),

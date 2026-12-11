@@ -144,6 +144,19 @@ For this unsafe state:
 
 This is the expected result for the current project demo configuration.
 
+### Workload priority score is a separate metric
+
+The workload priority list uses `priorityScore` to rank remediation urgency. It sums the severity weights for that workload's OPEN findings, then adds a correlation bonus of 5 for each additional distinct rule, capped at 15. This is not the remaining Security Score and the bonus does not affect the dashboard score or workload posture timeline.
+
+For `unsafe-demo`, three HIGH findings and one MEDIUM finding produce:
+
+```text
+priorityScore = (3 * 15) + (1 * 8) + 15 = 68
+workload posture score = 100 - (3 * 15) - (1 * 8) = 47
+```
+
+In the full demo state, the additional OPEN CRITICAL cluster-admin finding reduces the global dashboard Security Score to 22.
+
 ## 5) Evidence demonstration
 
 Use the dashboard to show the actual issue details.

@@ -202,3 +202,84 @@ The unsafe demo YAML is intentionally misconfigured and must only be used inside
 ---
 
 Built for local Kubernetes security validation, finding lifecycle tracking, and security reporting in a small, self-contained lab environment.
+
+
+
+
+//
+
+Front  Command  
+
+cd C:\CSPMCC\cspm-dashboard
+$env:Path = "C:\Program Files\nodejs;" + $env:Path
+npm.cmd run dev
+
+# Backend 
+
+cd C:\CSPMCC\cspm-scanner
+.\mvnw.cmd spring-boot:run
+
+#Unsafe state start
+
+cd C:\CSPMCC\cspm-scanner
+kubectl apply -f .\k8s\unsafe-demo.yaml
+kubectl rollout status deployment/unsafe-demo -n default --timeout=120s
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/scans/run" | Out-Null
+Invoke-RestMethod -Uri "http://localhost:8080/api/dashboard/summary" | Format-List
+
+#safe 
+
+cd C:\CSPMCC\cspm-scanner
+kubectl delete clusterrolebinding unsafe-demo-cluster-admin --ignore-not-found
+kubectl apply -f .\k8s\secure-demo.yaml
+kubectl rollout status deployment/unsafe-demo -n default --timeout=120s
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/scans/run" | Out-Null
+Invoke-RestMethod -Uri "http://localhost:8080/api/dashboard/summary" | Format-List
+
+
+
+#preDeployment //Payment-API
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payment-api-service
+  namespace: default
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-api
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: payment-api
+  template:
+    metadata:
+      labels:
+        app: payment-api
+    spec:
+      hostNetwork: true
+      serviceAccountName: payment-api-service
+      containers:
+        - name: payment-api
+          image: nginx:alpine
+          securityContext:
+            privileged: true
+            allowPrivilegeEscalation: true
+            runAsUser: 0
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: payment-api-cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: payment-api-service
+    namespace: default
+roleRef:
+  kind: ClusterRole
+  name: cluster-admin
+  apiGroup: rbac.authorization.k8s.io
